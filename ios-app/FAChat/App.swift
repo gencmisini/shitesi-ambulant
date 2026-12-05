@@ -75,6 +75,10 @@ final class ChatViewController: UIViewController, WKUIDelegate, WKNavigationDele
         c.applicationNameForUserAgent = "Mobile/15E148 FAChatApp/1"
         // Chati i dërgon këtu pamjet e videos së tjetrit për dritaren e vogël.
         c.userContentController.add(self, name: "faPip")
+        // Kur je jashtë app-it gjatë video-thirrjes, iPhone-i e ngadalëson
+        // chatin (kohëmatësit) dhe pamjet e dritares së vogël ngrijnë.
+        // Këto cilësime të WebKit-it e ndalojnë ngadalësimin.
+        DritarjaEThirrjes.paNgadalesim(c.preferences)
 
         let wv = WKWebView(frame: .zero, configuration: c)
         wv.translatesAutoresizingMaskIntoConstraints = false
@@ -121,6 +125,8 @@ final class ChatViewController: UIViewController, WKUIDelegate, WKNavigationDele
     }
 
     @objc private func poLargohet() {
+        // Video-thirrje aktive → dritarja e vogël hapet vetë, pa klikuar.
+        _ = pip?.hapNeseAktive()
         webView?.evaluateJavaScript("window.__faApp && window.__faApp('largohet')", completionHandler: nil)
     }
 
@@ -410,6 +416,29 @@ final class DritarjaEThirrjes: NSObject, AVPictureInPictureControllerDelegate {
         guard k.isPictureInPicturePossible else { return "Dritarja s'mund të hapet ende — prit 1-2 sekonda dhe provo prapë." }
         k.startPictureInPicture()
         return nil
+    }
+
+    /// Hapet vetëm nëse ka video-thirrje (chati ka thënë "nis").
+    func hapNeseAktive() -> Bool {
+        guard let k = kontrolluesi, !k.isPictureInPictureActive, k.isPictureInPicturePossible else { return false }
+        k.startPictureInPicture()
+        return true
+    }
+
+    /// Ndalon ngadalësimin e kohëmatësve të faqes kur app-i është jashtë.
+    /// Janë cilësime të brendshme të WebKit-it: provohen vetëm nëse ekzistojnë.
+    static func paNgadalesim(_ p: WKPreferences) {
+        let cilesimet = [
+            "hiddenPageDOMTimerThrottlingEnabled",
+            "hiddenPageDOMTimerThrottlingAutoIncreases",
+            "pageVisibilityBasedProcessSuppressionEnabled",
+        ]
+        for c in cilesimet {
+            let setter = "_set" + c.prefix(1).uppercased() + c.dropFirst() + ":"
+            if p.responds(to: NSSelectorFromString(setter)) {
+                p.setValue(false, forKey: c)
+            }
+        }
     }
 
     func mbyllDritaren() {
