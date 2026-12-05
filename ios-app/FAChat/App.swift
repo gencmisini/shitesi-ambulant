@@ -7,6 +7,8 @@
 
 import UIKit
 import WebKit
+import AVKit
+import AVFoundation
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -50,8 +52,9 @@ enum Serveri {
 
 // MARK: - Ekrani kryesor
 
-final class ChatViewController: UIViewController, WKUIDelegate, WKNavigationDelegate {
+final class ChatViewController: UIViewController, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     private var webView: WKWebView!
+    private var pip: DritarjaEThirrjes?
     private let ngjyra = UIColor(red: 0.043, green: 0.122, blue: 0.114, alpha: 1)
     private var paneli: UIView?
 
@@ -70,6 +73,8 @@ final class ChatViewController: UIViewController, WKUIDelegate, WKNavigationDele
         // Chati e njeh që është brenda app-it (p.sh. s'i thotë tjetrit "u largua"
         // kur del, sepse zëri vazhdon).
         c.applicationNameForUserAgent = "Mobile/15E148 FAChatApp/1"
+        // Chati i dërgon këtu pamjet e videos së tjetrit për dritaren e vogël.
+        c.userContentController.add(self, name: "faPip")
 
         let wv = WKWebView(frame: .zero, configuration: c)
         wv.translatesAutoresizingMaskIntoConstraints = false
@@ -91,6 +96,7 @@ final class ChatViewController: UIViewController, WKUIDelegate, WKNavigationDele
         ])
         webView = wv
         wv.fshihShiritinMeShigjeta()
+        pip = DritarjaEThirrjes(brenda: view)
 
         // Tre gishta mbi ekran për 2 sekonda → ndrysho adresën e serverit.
         let g = UILongPressGestureRecognizer(target: self, action: #selector(ndryshoAdresen(_:)))
@@ -119,7 +125,27 @@ final class ChatViewController: UIViewController, WKUIDelegate, WKNavigationDele
     }
 
     @objc private func uKthye() {
+        pip?.mbyllDritaren()
         webView?.evaluateJavaScript("window.__faApp && window.__faApp('aktiv')", completionHandler: nil)
+    }
+
+    // MARK: Mesazhet nga chati (dritarja e vogël e video-thirrjes)
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "faPip", let d = message.body as? [String: Any],
+              let lloji = d["lloji"] as? String, let pip = pip else { return }
+        switch lloji {
+        case "nis": pip.nis()
+        case "ndal": pip.ndal()
+        case "korniza": if let j = d["jpg"] as? String { pip.korniza(j) }
+        case "hap":
+            let arsye = pip.hapDritaren()
+            if let a = arsye {
+                let js = "window.__faPipGjendja && window.__faPipGjendja(" + DritarjaEThirrjes.jsString(a) + ")"
+                webView?.evaluateJavaScript(js, completionHandler: nil)
+            }
+        default: break
+        }
     }
 
     @objc private func ndryshoAdresen(_ g: UILongPressGestureRecognizer) {
@@ -321,5 +347,143 @@ extension WKWebView {
             klasaRe = k
         }
         if let k = klasaRe { object_setClass(pamja, k) }
+    }
+}
+
+// MARK: - Dritarja e vogël e video-thirrjes (Picture in Picture, si te FaceTime)
+
+/// Shfaq videon e tjetrit në dritaren e vogël të iPhone-it kur del nga app-i.
+/// Pamjet vijnë nga chati (JPEG, ~12 në sekondë) dhe vihen në një
+/// AVSampleBufferDisplayLayer brenda dritares së thirrjes së Apple-it.
+final class DritarjaEThirrjes: NSObject, AVPictureInPictureControllerDelegate {
+    private final class PamjaEShtreses: UIView {
+        override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+        var shtresa: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
+    }
+
+    private let burimi = UIView()
+    private let pamja = PamjaEShtreses()
+    private let permbajtja = AVPictureInPictureVideoCallViewController()
+    private var kontrolluesi: AVPictureInPictureController?
+    private let radha = DispatchQueue(label: "fa.pip.kornizat")
+    private var madhesia = CGSize(width: 360, height: 640)
+
+    init(brenda pamjaKryesore: UIView) {
+        super.init()
+        // Pamja nga e cila "fluturon" dritarja: e padukshme, mbi gjithë ekranin.
+        burimi.frame = pamjaKryesore.bounds
+        burimi.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        burimi.isUserInteractionEnabled = false
+        burimi.backgroundColor = .clear
+        pamjaKryesore.addSubview(burimi)
+
+        pamja.frame = permbajtja.view.bounds
+        pamja.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        pamja.backgroundColor = .black
+        pamja.shtresa.videoGravity = .resizeAspect
+        permbajtja.view.backgroundColor = .black
+        permbajtja.view.addSubview(pamja)
+        permbajtja.preferredContentSize = madhesia
+    }
+
+    func nis() {
+        guard kontrolluesi == nil, AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        let burimiIThirrjes = AVPictureInPictureController.ContentSource(
+            activeVideoCallSourceView: burimi, contentViewController: permbajtja)
+        let k = AVPictureInPictureController(contentSource: burimiIThirrjes)
+        k.canStartPictureInPictureAutomaticallyFromInline = true
+        k.delegate = self
+        kontrolluesi = k
+    }
+
+    func ndal() {
+        kontrolluesi?.stopPictureInPicture()
+        kontrolluesi = nil
+        radha.async { [weak self] in self?.pamja.shtresa.flushAndRemoveImage() }
+    }
+
+    /// Kthen arsyen nëse dritarja s'mund të hapet tani.
+    func hapDritaren() -> String? {
+        if kontrolluesi == nil { nis() }
+        guard let k = kontrolluesi else { return "Ky iPhone s'e lejon dritaren e vogël." }
+        if k.isPictureInPictureActive { return nil }
+        guard k.isPictureInPicturePossible else { return "Dritarja s'mund të hapet ende — prit 1-2 sekonda dhe provo prapë." }
+        k.startPictureInPicture()
+        return nil
+    }
+
+    func mbyllDritaren() {
+        if kontrolluesi?.isPictureInPictureActive == true { kontrolluesi?.stopPictureInPicture() }
+    }
+
+    func korniza(_ dataURL: String) {
+        radha.async { [weak self] in
+            guard let self = self,
+                  let i = dataURL.range(of: "base64,")?.upperBound,
+                  let te = Data(base64Encoded: String(dataURL[i...])),
+                  let foto = UIImage(data: te)?.cgImage,
+                  let pb = Self.pixelBuffer(nga: foto),
+                  let sb = Self.sampleBuffer(nga: pb) else { return }
+            let shtresa = self.pamja.shtresa
+            if shtresa.status == .failed { shtresa.flush() }
+            shtresa.enqueue(sb)
+            let m = CGSize(width: foto.width, height: foto.height)
+            if m != self.madhesia {
+                self.madhesia = m
+                DispatchQueue.main.async { self.permbajtja.preferredContentSize = m }
+            }
+        }
+    }
+
+    // Kur prek dritaren dhe kthehesh në app.
+    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
+                                    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(true)
+    }
+
+    private static func pixelBuffer(nga foto: CGImage) -> CVPixelBuffer? {
+        let w = foto.width, h = foto.height
+        let atr: [CFString: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        ]
+        var pb: CVPixelBuffer?
+        guard CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_32BGRA,
+                                  atr as CFDictionary, &pb) == kCVReturnSuccess, let b = pb else { return nil }
+        CVPixelBufferLockBaseAddress(b, [])
+        defer { CVPixelBufferUnlockBaseAddress(b, []) }
+        guard let ctx = CGContext(data: CVPixelBufferGetBaseAddress(b), width: w, height: h,
+                                  bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(b),
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.draw(foto, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return b
+    }
+
+    private static func sampleBuffer(nga pb: CVPixelBuffer) -> CMSampleBuffer? {
+        var fd: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pb,
+                                                           formatDescriptionOut: &fd) == noErr, let f = fd else { return nil }
+        var koha = CMSampleTimingInfo(duration: .invalid,
+                                      presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+                                      decodeTimeStamp: .invalid)
+        var sb: CMSampleBuffer?
+        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pb,
+                                                       formatDescription: f, sampleTiming: &koha,
+                                                       sampleBufferOut: &sb) == noErr, let s = sb else { return nil }
+        if let a = CMSampleBufferGetSampleAttachmentsArray(s, createIfNecessary: true), CFArrayGetCount(a) > 0 {
+            let d = unsafeBitCast(CFArrayGetValueAtIndex(a, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        }
+        return s
+    }
+
+    static func jsString(_ t: String) -> String {
+        let d = (try? JSONSerialization.data(withJSONObject: [t])) ?? Data("[\"\"]".utf8)
+        let s = String(data: d, encoding: .utf8) ?? "[\"\"]"
+        return String(s.dropFirst().dropLast())
     }
 }
