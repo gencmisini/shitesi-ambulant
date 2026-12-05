@@ -63,6 +63,7 @@ final class ChatViewController: UIViewController, WKUIDelegate, WKNavigationDele
 
         let c = WKWebViewConfiguration()
         c.allowsInlineMediaPlayback = true
+        c.allowsPictureInPictureMediaPlayback = true
         c.mediaTypesRequiringUserActionForPlayback = []
         c.preferences.javaScriptCanOpenWindowsAutomatically = true
         c.websiteDataStore = .default()
@@ -98,11 +99,27 @@ final class ChatViewController: UIViewController, WKUIDelegate, WKNavigationDele
         g.cancelsTouchesInView = false
         view.addGestureRecognizer(g)
 
+        // Kur del nga app-i gjatë video-thirrjes → videoja e tjetrit kalon në
+        // dritaren e vogël (Picture in Picture). Kur kthehesh → mbyllet.
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(poLargohet),
+                       name: UIApplication.willResignActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(uKthye),
+                       name: UIApplication.didBecomeActiveNotification, object: nil)
+
         if let a = Serveri.adresa, let u = Serveri.urlEChatit(nga: a) {
             wv.load(URLRequest(url: u))
         } else {
             shfaqPanelin(gabim: nil)
         }
+    }
+
+    @objc private func poLargohet() {
+        webView?.evaluateJavaScript("window.__faApp && window.__faApp('largohet')", completionHandler: nil)
+    }
+
+    @objc private func uKthye() {
+        webView?.evaluateJavaScript("window.__faApp && window.__faApp('aktiv')", completionHandler: nil)
     }
 
     @objc private func ndryshoAdresen(_ g: UILongPressGestureRecognizer) {
