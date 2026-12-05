@@ -8,9 +8,6 @@ on:
     paths: ['ios-app/**', '.github/workflows/ios-app.yml']
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
   ndertimi:
     runs-on: macos-15
@@ -49,15 +46,11 @@ jobs:
           path: ios-app/FAChat.ipa
           retention-days: 30
 
-      # Edhe në degën "ios-app-ipa": skedari merret thjesht me git, pa hyrë
-      # te faqja e Actions.
-      - name: Ruaje te dega ios-app-ipa
+      # Kopja e IPA-s edhe në log (base64), që të merret pa faqen e Actions.
+      - name: IPA ne log
+        working-directory: ios-app
         run: |
-          mkdir -p /tmp/dalja && cp ios-app/FAChat.ipa /tmp/dalja/
-          cd /tmp/dalja
-          git init -q -b ios-app-ipa
-          git config user.name "github-actions"
-          git config user.email "github-actions@users.noreply.github.com"
-          git add FAChat.ipa
-          git commit -q -m "FAChat.ipa nga ${GITHUB_SHA::7}"
-          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" ios-app-ipa
+          shasum -a 256 FAChat.ipa
+          echo "===FILLIMI-IPA==="
+          base64 -i FAChat.ipa | fold -w 3000
+          echo "===FUNDI-IPA==="
